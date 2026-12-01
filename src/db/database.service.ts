@@ -26,10 +26,12 @@ export class DatabaseService implements OnApplicationShutdown {
       return;
     }
 
+    const localDatabase =
+      databaseUrl.includes("localhost") || databaseUrl.includes("127.0.0.1");
     this.client = postgres(databaseUrl, {
       max: 10,
       prepare: false,
-      ssl: "require",
+      ssl: localDatabase ? false : { rejectUnauthorized: false },
     });
     this.db = drizzle(this.client, { schema });
     setDatabase(this.db);

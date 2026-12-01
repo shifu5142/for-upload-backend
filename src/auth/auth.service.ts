@@ -208,7 +208,21 @@ export class AuthService {
       return {};
     }
 
-    return (await profileResponse.json()) as Record<string, unknown>;
+    const body = await profileResponse.text();
+    if (body.trimStart().startsWith("<")) {
+      this.logger.warn(
+        `Kinde profile returned HTML from ${domain}/oauth2/v2/user_profile`,
+      );
+      return {};
+    }
+
+    try {
+      return JSON.parse(body) as Record<string, unknown>;
+    } catch (error) {
+      throw new InternalServerErrorException(
+        `Kinde profile was not JSON — ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
   }
 
   private async getKindeRoles(
