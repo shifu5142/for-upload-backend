@@ -17,6 +17,7 @@ import { isAdminUser } from "../auth/is-admin";
 import { UserDto } from "./dto/user.dto";
 import { ToggleSubCategoryDto } from "./dto/toggleSubCategory.dto";
 import { ReorderSubcategoriesDto } from "./dto/reorder-subcategories.dto";
+import { RenameSubcategoryDto } from "./dto/RenameSubcategoryDto.dto";
 
 @Injectable()
 export class CategoryService {
@@ -609,7 +610,9 @@ export class CategoryService {
       .where(eq(playbooks.id, body.subcategoryId))
       .limit(1);
     if (!current) {
-      throw new NotFoundException("Subcategory not found");
+      throw new NotFoundException(
+        `Subcategory not found in playbooks for subcategory ${body.subcategoryId}`,
+      );
     }
     const [updated] = await database
       .update(playbooks)
@@ -711,5 +714,42 @@ export class CategoryService {
       .where(eq(categories.id, categoryId))
       .returning();
     return updated;
+  }
+  async renameSubcategory(authorization: string, body: RenameSubcategoryDto) {
+    if (!authorization?.trim()) {
+      throw new UnauthorizedException(
+        "Missing Authorization header — send Authorization: Bearer <access_token>",
+      );
+    }
+
+    const database = getDatabase();
+    const playbookRows = await database
+      .update(playbooks)
+      .set({
+        name: body.name,
+        updatedAt: new Date(),
+      })
+      .where(
+        or(
+          and(
+            eq(playbooks.id, body.subcategoryId),
+            eq(playbooks.categoryId, body.categoryId),
+          ),
+          eq(playbooks.categoryId, body.subcategoryId),
+        ),
+      )
+      .returning({
+        id: playbooks.id,
+        name: playbooks.name,
+        category_id: playbooks.categoryId,
+      });
+
+    if (playbookRows.length === 0) {
+      throw new NotFoundException(
+        `Subcategory not found in playbooks for subcategory ${body.subcategoryId}`,
+      );
+    }
+
+    return { playbooks: playbookRows };
   }
 }

@@ -15,6 +15,7 @@ import { CreateSubCategoryDto } from "./dto/CreateSubCategory.dto";
 import { ToggleSubCategoryDto } from "./dto/toggleSubCategory.dto";
 import { ReorderSubcategoriesDto } from "./dto/reorder-subcategories.dto";
 import { RenameCategoryDto } from "./dto/rename.dto";
+import { RenameSubcategoryDto } from "./dto/RenameSubcategoryDto.dto";
 @Controller("category")
 export class CategoryController {
   constructor(private readonly categoryService: CategoryService) {}
@@ -62,7 +63,7 @@ export class CategoryController {
     return this.categoryService.createSubCategory(authorization, body);
   }
   @Post("toggle-subcategory")
-  async toggleActiveSubcategory(
+  async toggleSubcategory(
     @Headers("authorization") authorization: string,
     @Body() body: ToggleSubCategoryDto,
   ) {
@@ -88,5 +89,12 @@ export class CategoryController {
       body.categoryId,
       body.name,
     );
+  }
+  @Post("subcategory-rename")
+  async renameSubcategory(
+    @Headers("authorization") authorization: string,
+    @Body() body: RenameSubcategoryDto,
+  ) {
+    return this.categoryService.renameSubcategory(authorization, body);
   }
 }

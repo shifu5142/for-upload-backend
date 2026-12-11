@@ -1,4 +1,4 @@
-import { Allow, IsOptional, IsString } from "class-validator";
+import { Allow, IsOptional, IsString } from 'class-validator';
 
 export type UploadedAttachment = {
   buffer: Buffer;
@@ -33,4 +33,20 @@ export class UploadAttachmentDto {
   @IsString()
   @IsOptional()
   playbook_id?: string;
+
+  @IsString()
+  @IsOptional()
+  subcategoryId?: string;
+
+  @IsString()
+  @IsOptional()
+  subcategory_id?: string;
+
+  @IsString()
+  @IsOptional()
+  categoryId?: string;
+
+  @IsString()
+  @IsOptional()
+  category_id?: string;
 }

@@ -4,24 +4,26 @@ import {
   Injectable,
   InternalServerErrorException,
   NotFoundException,
-} from "@nestjs/common";
-import { eq, sql } from "drizzle-orm";
-import { attachments } from "../db/attachments/schema";
-import { getDatabase } from "../db/database";
-import { playbooks } from "../db/playbook/schema";
-import { SupabaseService } from "../supabase/supabase.service";
-import { UploadAttachmentDto } from "./dto/upload-attachment.dto";
+} from '@nestjs/common';
+import { and, eq, sql } from 'drizzle-orm';
+import { attachments } from '../db/attachments/schema';
+import { categories } from '../db/categories/schema';
+import { getDatabase } from '../db/database';
+import { playbooks } from '../db/playbook/schema';
+import { SupabaseService } from '../supabase/supabase.service';
+import type { UploadAttachmentDto } from './dto/upload-attachment.dto';
 
-const BUCKET = "attachments";
+const BUCKET = 'attachments';
 
-const PLAYBOOK_ID =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const PLAYBOOK_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 export type AttachmentUploadResult = {
   file_type: string | null;
   file_url: string;
   file_name: string;
   playbook_id: string;
+  subcategory_id: string;
+  category_id: string;
 };
 
 @Injectable()
@@ -30,19 +32,11 @@ export class AttachmentsService {
 
   async upload(input: UploadAttachmentDto): Promise<AttachmentUploadResult> {
     const file = input.file;
-    const playbookId = (input.playbookId ?? input.playbook_id ?? "").trim();
-    const fileName = (
-      input.fileName ||
-      input.file_name ||
-      file?.originalname ||
-      ""
-    ).trim();
-    const fileType = (
-      input.fileType ||
-      input.file_type ||
-      file?.mimetype ||
-      ""
-    ).trim();
+    let playbookId = (input.playbookId ?? input.playbook_id ?? '').trim();
+    const fileName = (input.fileName || input.file_name || file?.originalname || '').trim();
+    const fileType = (input.fileType || input.file_type || file?.mimetype || '').trim();
+    const subcategoryId = (input.subcategoryId ?? input.subcategory_id ?? '').trim();
+    const categoryId = (input.categoryId ?? input.category_id ?? '').trim();
 
     try {
       let database;
@@ -56,25 +50,22 @@ export class AttachmentsService {
 
       let playbook;
       try {
-        [playbook] = await database
-          .select({
-            id: playbooks.id,
-            workspaceId: playbooks.workspaceId,
-          })
-          .from(playbooks)
-          .where(eq(playbooks.id, playbookId))
-          .limit(1);
+        playbook = await this.playbookForSubcategory(
+          database,
+          subcategoryId,
+          categoryId,
+          playbookId,
+        );
       } catch (error) {
+        if (error instanceof HttpException) {
+          throw error;
+        }
         throw new InternalServerErrorException(
-          `upload failed at playbook lookup for playbook_id ${playbookId} — ${this.readErrorMessage(error)}`,
+          `upload failed at playbook lookup for subcategory ${subcategoryId || '(empty)'} under category ${categoryId || '(empty)'} — ${this.readErrorMessage(error)}`,
         );
       }
 
-      if (!playbook) {
-        throw new NotFoundException(
-          `upload failed at playbook lookup — playbook_id ${playbookId} does not exist`,
-        );
-      }
+      playbookId = playbook.id;
 
       let fileUrl;
       try {
@@ -128,36 +119,26 @@ export class AttachmentsService {
         file_url: row.fileUrl,
         file_name: row.fileName,
         playbook_id: row.playbookId,
+        subcategory_id: subcategoryId || playbookId,
+        category_id: categoryId,
       };
     } catch (error) {
       if (error instanceof HttpException) {
         throw error;
       }
       throw new InternalServerErrorException(
-        `upload failed at unexpected step for playbook_id ${playbookId || "(empty)"}, file "${fileName || "(empty)"}" — ${this.readErrorMessage(error)}`,
+        `upload failed at unexpected step for playbook_id ${playbookId || '(empty)'}, file "${fileName || '(empty)'}" — ${this.readErrorMessage(error)}`,
       );
     }
   }
 
   private async storeFile(input: UploadAttachmentDto) {
-    const playbookId = (input.playbookId ?? input.playbook_id ?? "").trim();
-    const fileName = (
-      input.fileName ||
-      input.file_name ||
-      input.file?.originalname ||
-      ""
-    ).trim();
-    const fileType = (
-      input.fileType ||
-      input.file_type ||
-      input.file?.mimetype ||
-      ""
-    ).trim();
+    const playbookId = (input.playbookId ?? input.playbook_id ?? '').trim();
+    const fileName = (input.fileName || input.file_name || input.file?.originalname || '').trim();
+    const fileType = (input.fileType || input.file_type || input.file?.mimetype || '').trim();
     const buffer = input.file?.buffer;
     if (!buffer?.length) {
-      throw new BadRequestException(
-        "storeFile failed at buffer validation — missing file buffer",
-      );
+      throw new BadRequestException('storeFile failed at buffer validation — missing file buffer');
     }
 
     let storage;
@@ -180,10 +161,10 @@ export class AttachmentsService {
       );
     }
 
-    const safeName = fileName.replace(/[^\w.\-]+/g, "_").slice(0, 180);
+    const safeName = fileName.replace(/[^\w.-]+/g, '_').slice(0, 180);
     const path = `${playbookId}/${crypto.randomUUID()}-${safeName}`;
     const options = {
-      contentType: fileType || "application/octet-stream",
+      contentType: fileType || 'application/octet-stream',
       upsert: false,
     };
 
@@ -262,12 +243,76 @@ export class AttachmentsService {
   private readErrorMessage(error: unknown) {
     return error instanceof Error ? error.message : String(error);
   }
+
+  private async playbookForSubcategory(
+    database: ReturnType<typeof getDatabase>,
+    subcategoryId: string,
+    categoryId: string,
+    playbookId: string,
+  ) {
+    if (subcategoryId && categoryId) {
+      const [child] = await database
+        .select({ id: categories.id })
+        .from(categories)
+        .where(and(eq(categories.id, subcategoryId), eq(categories.parentCategoryId, categoryId)))
+        .limit(1);
+
+      if (child) {
+        const [playbook] = await database
+          .select({
+            id: playbooks.id,
+            workspaceId: playbooks.workspaceId,
+          })
+          .from(playbooks)
+          .where(eq(playbooks.categoryId, child.id))
+          .limit(1);
+        if (!playbook) {
+          throw new NotFoundException(
+            `upload failed — no playbook for subcategory ${subcategoryId} under category ${categoryId}`,
+          );
+        }
+        return playbook;
+      }
+
+      const [direct] = await database
+        .select({
+          id: playbooks.id,
+          workspaceId: playbooks.workspaceId,
+        })
+        .from(playbooks)
+        .where(and(eq(playbooks.id, subcategoryId), eq(playbooks.categoryId, categoryId)))
+        .limit(1);
+      if (!direct) {
+        throw new NotFoundException(
+          `upload failed — subcategory ${subcategoryId} was not found under category ${categoryId}`,
+        );
+      }
+      return direct;
+    }
+
+    if (!playbookId) {
+      throw new BadRequestException('upload failed — subcategory_id and category_id are required');
+    }
+
+    const [playbook] = await database
+      .select({
+        id: playbooks.id,
+        workspaceId: playbooks.workspaceId,
+      })
+      .from(playbooks)
+      .where(eq(playbooks.id, playbookId))
+      .limit(1);
+    if (!playbook) {
+      throw new NotFoundException(
+        `upload failed at playbook lookup — playbook_id ${playbookId} does not exist`,
+      );
+    }
+    return playbook;
+  }
   async deleteAttachment(fileId: string) {
     const id = fileId?.trim();
     if (!id) {
-      throw new BadRequestException(
-        "deleteAttachment failed at id validation — missing file id",
-      );
+      throw new BadRequestException('deleteAttachment failed at id validation — missing file id');
     }
     if (!PLAYBOOK_ID.test(id)) {
       throw new BadRequestException(
@@ -304,7 +349,7 @@ export class AttachmentsService {
       }
 
       return {
-        message: "File deleted successfully",
+        message: 'File deleted successfully',
         id: deleted[0]?.id,
       };
     } catch (error) {
@@ -319,17 +364,31 @@ export class AttachmentsService {
 
   async getAllAttachments(playbook_id?: string) {
     const database = getDatabase();
+    const query = database
+      .select({
+        id: attachments.id,
+        workspaceId: attachments.workspaceId,
+        playbookId: attachments.playbookId,
+        fileName: attachments.fileName,
+        fileUrl: attachments.fileUrl,
+        fileType: attachments.fileType,
+        createdAt: attachments.createdAt,
+        linkedCategoryId: playbooks.categoryId,
+        parentCategoryId: categories.parentCategoryId,
+      })
+      .from(attachments)
+      .innerJoin(playbooks, eq(attachments.playbookId, playbooks.id))
+      .innerJoin(categories, eq(playbooks.categoryId, categories.id));
     const rows = playbook_id
-      ? await database
-          .select()
-          .from(attachments)
-          .where(eq(attachments.playbookId, playbook_id))
-      : await database.select().from(attachments);
+      ? await query.where(eq(attachments.playbookId, playbook_id))
+      : await query;
 
     return rows.map((row) => ({
       id: row.id,
       workspace_id: row.workspaceId,
       playbook_id: row.playbookId,
+      subcategory_id: row.parentCategoryId ? row.linkedCategoryId : row.playbookId,
+      category_id: row.parentCategoryId ?? row.linkedCategoryId,
       file_name: row.fileName,
       file_url: row.fileUrl,
       file_type: row.fileType,
