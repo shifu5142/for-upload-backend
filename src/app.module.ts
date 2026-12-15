@@ -9,6 +9,7 @@ import { AuthModule } from "./auth/auth.module";
 import { CategoryModule } from "./category/category.module";
 import { AttachmentsModule } from "./attachments/attachments.module";
 import { SupabaseModule } from "./supabase/supabse.module";
+import { ExtentionBackendModule } from "./extention-backend/extention-backend.module";
 @Module({
   imports: [
     ConfigModule.forRoot({
@@ -22,6 +23,7 @@ import { SupabaseModule } from "./supabase/supabse.module";
     CategoryModule,
     SupabaseModule,
     AttachmentsModule,
+    ExtentionBackendModule,
   ],
   controllers: [HealthController],
   providers: [HealthService],
